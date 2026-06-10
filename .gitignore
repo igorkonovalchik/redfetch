@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+# runtime state (telemetry + per-host playbook)
+.cache/
+*.jsonl
+playbook.json
