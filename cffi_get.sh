@@ -64,16 +64,17 @@ _fetch() {
 out=$(_fetch "$PROXY" || true)
 if ! _is_block "$out"; then printf '%s' "$out"; exit 0; fi
 
-# 2) AUTO-PROXY: blocked & no explicit proxy & a ref is configured → retry once
-if [ -z "$PROXY" ] && [ "$AUTOPROXY" != "0" ] && [ -n "$PROXY_REF" ] && command -v op >/dev/null 2>&1; then
-  ap=$(op read "$PROXY_REF" 2>/dev/null || true)
-  if [ -n "$ap" ]; then
-    echo "cffi_get: blocked — auto-retry via residential proxy" >&2
-    out2=$(_fetch "$ap" || true); ap=""
-    if ! _is_block "$out2"; then printf '%s' "$out2"; exit 0; fi
-    out="$out2"
-  fi
+# 2) AUTO-PROXY: blocked & no explicit proxy & a ref is configured → retry once.
+# Use `op run` (env injection) rather than `op read` into a var — the latter
+# would surface the secret under `bash -x`. The proxy stays in the child env.
+if [ -z "$PROXY" ] && [ "$AUTOPROXY" != "0" ] && [ -n "$PROXY_REF" ] && [ -x "$CFFI" ] && command -v op >/dev/null 2>&1; then
+  echo "cffi_get: blocked — auto-retry via residential proxy" >&2
+  out2=$(op run --env-file=<(printf 'all_proxy=%s\nhttps_proxy=%s\nhttp_proxy=%s\n' "$PROXY_REF" "$PROXY_REF" "$PROXY_REF") -- \
+    "$CFFI" get "$URL" --impersonate "$IMP" --timeout "$TIMEOUT" 2>/dev/null || true)
+  if ! _is_block "$out2"; then printf '%s' "$out2"; exit 0; fi
+  out="$out2"
 fi
 
-# 3) nothing clean — return whatever we have (may be blocked/empty)
+# 3) nothing clean — emit what we have (may be a challenge page) but signal failure
 printf '%s' "$out"
+exit 1

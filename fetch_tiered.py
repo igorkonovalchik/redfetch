@@ -144,23 +144,28 @@ def _record(host, tier, proxied, ok, status, blocked):
     if not host or os.environ.get("REDFETCH_NO_LEARN") == "1":
         return
     try:
+        import fcntl
         os.makedirs(_STATE_DIR, exist_ok=True)
         rec = {"host": host, "tier": tier, "proxied": bool(proxied), "ok": bool(ok),
                "status": status, "blocked": bool(blocked), "t": int(time.time())}
-        with open(_TELEMETRY, "a") as f:
-            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
-        pb = _playbook_load()
-        h = pb.setdefault(host, {"direct_ok": 0, "direct_blocked": 0, "proxy_ok": 0, "proxy_blocked": 0})
-        h[("proxy" if proxied else "direct") + ("_ok" if ok else "_blocked")] += 1
-        h["last_tier"] = tier
-        h["last_t"] = int(time.time())
-        if len(pb) > 500:  # cap: drop oldest hosts
-            for k in sorted(pb, key=lambda k: pb[k].get("last_t", 0))[:len(pb) - 500]:
-                pb.pop(k, None)
-        tmp = _PLAYBOOK + ".tmp"
-        with open(tmp, "w") as f:
-            json.dump(pb, f, ensure_ascii=False)
-        os.replace(tmp, _PLAYBOOK)
+        # Serialize the whole append + read-modify-write under one exclusive lock
+        # so concurrent fetches don't corrupt the JSONL or lose playbook counters.
+        with open(os.path.join(_STATE_DIR, ".lock"), "w") as lk:
+            fcntl.flock(lk, fcntl.LOCK_EX)
+            with open(_TELEMETRY, "a") as f:
+                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            pb = _playbook_load()
+            h = pb.setdefault(host, {"direct_ok": 0, "direct_blocked": 0, "proxy_ok": 0, "proxy_blocked": 0})
+            h[("proxy" if proxied else "direct") + ("_ok" if ok else "_blocked")] += 1
+            h["last_tier"] = tier
+            h["last_t"] = int(time.time())
+            if len(pb) > 500:  # cap: drop oldest hosts
+                for k in sorted(pb, key=lambda k: pb[k].get("last_t", 0))[:len(pb) - 500]:
+                    pb.pop(k, None)
+            tmp = _PLAYBOOK + ".tmp"
+            with open(tmp, "w") as f:
+                json.dump(pb, f, ensure_ascii=False)
+            os.replace(tmp, _PLAYBOOK)
     except Exception:
         pass  # telemetry must never break fetching
 
@@ -374,14 +379,17 @@ def main():
         return 2
 
     host = _host(args.url)
+    # Explicit proxy from --proxy OR env CFFI_PROXY. Prefer the env form: a
+    # secret in argv (--proxy <url>) is visible in ps/procfs; CFFI_PROXY is not.
+    explicit_proxy = args.proxy or os.environ.get("CFFI_PROXY")
     html, meta = (None, {})
     auto_proxy = None  # residential proxy resolved on a block; carried to deep tier
     if not args.deep:
         # PLAYBOOK: if this host has reliably blocked direct before, skip the
         # doomed direct attempt and go via the residential proxy first.
-        first_proxy = args.proxy
+        first_proxy = explicit_proxy
         pre_proxied = False
-        if not args.proxy and not args.no_autoproxy and _playbook_hint(host) == "proxy_first":
+        if not explicit_proxy and not args.no_autoproxy and _playbook_hint(host) == "proxy_first":
             pp = _resolve_autoproxy()
             if pp:
                 sys.stderr.write("playbook: host blocks direct — going via proxy first\n")
@@ -400,7 +408,7 @@ def main():
         # AUTO-PROXY: light tier was blocked (challenge/403/503/empty) → retry
         # ONCE through the residential proxy (curl_cffi supports it; this is the
         # tier where the proxy works). Skip if we already went via proxy first.
-        if not args.proxy and not pre_proxied and not args.no_autoproxy:
+        if not explicit_proxy and not pre_proxied and not args.no_autoproxy:
             auto_proxy = _resolve_autoproxy()
             if auto_proxy:
                 sys.stderr.write("auto-proxy: light tier blocked — retrying via residential proxy\n")
@@ -416,8 +424,8 @@ def main():
     if not args.no_deep:
         # Carry the residential proxy into the deep tier too (don't silently drop
         # it on escalation). NOTE: cloakbrowser/Playwright can't auth socks5 — so
-        # a socks5 auto-proxy won't actually apply in deep; documented in FETCH.md.
-        deep_proxy = args.proxy or auto_proxy
+        # a socks5 auto-proxy won't actually apply in deep; documented in README.
+        deep_proxy = explicit_proxy or auto_proxy
         d_html, d_meta = fetch_deep(args.url, args.timeout, args.humanize, deep_proxy)
         _record(host, "deep", bool(deep_proxy), d_meta.get("ok"), d_meta.get("status"), d_meta.get("blocked"))
         if d_meta.get("ok"):

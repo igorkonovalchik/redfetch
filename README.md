@@ -103,6 +103,7 @@ next time — skipping the doomed ~30s direct attempt. Disable with
 | `REDFETCH_STATE` | `~/.cache/redfetch` | telemetry + playbook location |
 | `REDFETCH_NO_LEARN` | — | `1` disables telemetry/playbook writes |
 | `URL_GUARD_RESOLVE` | `0` | `1` also resolves hostnames to defend DNS-rebinding |
+| `FETCH_ALLOW_NO_GUARD` | `0` | `1` lets `fetch.sh` run when `url-guard.sh` is absent (the Python layer still re-checks). **Do not use in production.** |
 
 ## Health-check & tests
 

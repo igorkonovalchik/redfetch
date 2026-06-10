@@ -16,9 +16,10 @@
 #   bash fetch.sh --json "<url>"         # + meta JSON on stderr
 #   bash fetch.sh --no-deep "<url>"      # curl_cffi only, never launch browser
 #   bash fetch.sh --deep "<url>"         # straight to stealth browser
-#   PROXY (don't hardcode — inject from a secrets manager, e.g. 1Password):
-#     op run --env-file=<(echo 'PROXY=op://Vault/Item/field') -- \
-#       bash fetch.sh --proxy "$PROXY" "<url>"
+#   PROXY — prefer the env form (a secret in argv via --proxy is visible in ps):
+#     CFFI_PROXY='socks5h://user:pass@host:port' bash fetch.sh "<url>"
+#     # or inject from a secrets manager (1Password):
+#     op run --env-file=<(echo 'CFFI_PROXY=op://Vault/Item/field') -- bash fetch.sh "<url>"
 #
 # Exit: 0 ok | 1 blocked/empty | 2 SSRF/url-guard block | 3 deps missing
 #       | 4 hard error | 64 usage error
@@ -55,7 +56,7 @@ fi
 if [ ! -x "$VENV_PY" ]; then
   echo "deps missing: parsing venv not found at $VENV_PY" >&2
   echo "  python3 -m venv ~/.cache/redfetch/venv && ~/.cache/redfetch/venv/bin/pip install curl_cffi trafilatura" >&2
-  echo "  (optional deep tier: pip install cloakbrowser — see lib/FETCH.md)" >&2
+  echo "  (optional deep tier: pip install cloakbrowser — see README)" >&2
   exit 3
 fi
 

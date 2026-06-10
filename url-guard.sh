@@ -86,6 +86,19 @@ _ug_check_ipv6_host() {
     _ug_check_ipv4_host "$v4"; local rc=$?
     [ "$rc" -eq 1 ] && return 1
   fi
+  # v4-mapped in HEX form (::ffff:7f00:1 == 127.0.0.1) — the dotted check above
+  # misses it. Extract the trailing two hex groups, fold to a dotted quad, recheck.
+  case "$h" in
+    *::ffff:*)
+      local hx="${h##*::ffff:}"
+      if printf '%s' "$hx" | grep -qE '^[0-9a-f]{1,4}:[0-9a-f]{1,4}$'; then
+        local g1="${hx%%:*}" g2="${hx##*:}"
+        local n1=$((16#$g1)) n2=$((16#$g2))
+        local d="$(((n1>>8)&255)).$((n1&255)).$(((n2>>8)&255)).$((n2&255))"
+        _ug_check_ipv4_host "$d"; [ $? -eq 1 ] && { _UG_REASON="IPv6 v4-mapped (hex ::ffff:) -> $d"; return 1; }
+      fi
+      ;;
+  esac
   return 0
 }
 

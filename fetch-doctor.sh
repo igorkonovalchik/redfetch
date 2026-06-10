@@ -30,10 +30,6 @@ else
   bad "url-guard.sh missing next to fetch.sh (fetch.sh fails closed)"
 fi
 
-echo "== vendor sync =="
-if [ -x "$HERE/check-vendor-drift.sh" ]; then
-  if bash "$HERE/check-vendor-drift.sh" >/dev/null 2>&1; then ok "vendored copies in sync"; else warn "vendor DRIFT — run check-vendor-drift.sh"; fi
-else warn "check-vendor-drift.sh missing"; fi
 
 echo "== proxy config =="
 if [ -n "${CFFI_PROXY:-}" ]; then
@@ -55,17 +51,19 @@ if [ "$OFFLINE" -eq 0 ]; then
   echo "== live network =="
   direct=$(curl -s --max-time 12 https://api.ipify.org 2>/dev/null)
   [ -n "$direct" ] && ok "direct egress OK ($direct)" || warn "no direct egress (sandboxed?)"
-  # live proxy check only if a proxy is configured (env or ref) and curl-cffi present
-  pxy=""
-  if [ -n "${CFFI_PROXY:-}" ]; then pxy="$CFFI_PROXY"
-  elif [ -n "${CFFI_PROXY_REF:-}" ] && command -v op >/dev/null 2>&1; then pxy=$(op read "$CFFI_PROXY_REF" 2>/dev/null || true); fi
-  if [ -n "$pxy" ] && [ -x "$CFFI" ]; then
-    pip=$(all_proxy="$pxy" "$CFFI" get https://api.ipify.org --impersonate chrome --timeout 25 2>/dev/null)
-    pxy=""
-    if [ -n "$pip" ] && [ "$pip" != "$direct" ]; then ok "proxy live (exit IP $pip)"
-    elif [ -n "$pip" ]; then warn "proxy returned same IP as direct ($pip) — not proxying?"
-    else bad "proxy configured but not responding (check provider balance / endpoint / port)"; fi
-  else echo "  · proxy live-check skipped (none configured)"; fi
+  # live proxy check — proxy injected via ENV (op run for a ref, never `op read`
+  # into a var; or the literal CFFI_PROXY already in env). curl-cffi reads all_proxy.
+  pip=""
+  if [ -n "${CFFI_PROXY:-}" ] && [ -x "$CFFI" ]; then
+    pip=$(all_proxy="$CFFI_PROXY" "$CFFI" get https://api.ipify.org --impersonate chrome --timeout 25 2>/dev/null)
+  elif [ -n "${CFFI_PROXY_REF:-}" ] && [ -x "$CFFI" ] && command -v op >/dev/null 2>&1; then
+    pip=$(op run --env-file=<(printf 'all_proxy=%s\n' "$CFFI_PROXY_REF") -- \
+      "$CFFI" get https://api.ipify.org --impersonate chrome --timeout 25 2>/dev/null || true)
+  fi
+  if [ -z "${CFFI_PROXY:-}${CFFI_PROXY_REF:-}" ]; then echo "  · proxy live-check skipped (none configured)"
+  elif [ -n "$pip" ] && [ "$pip" != "$direct" ]; then ok "proxy live (exit IP $pip)"
+  elif [ -n "$pip" ]; then warn "proxy returned same IP as direct ($pip) — not proxying?"
+  else bad "proxy configured but not responding (check provider balance / endpoint / port)"; fi
 else echo "== live network == (skipped: --offline)"; fi
 
 echo
