@@ -22,7 +22,7 @@ direct attempts.
 ## Install
 
 ```bash
-git clone https://github.com/igorkonovalchik/redfetch && cd redfetch
+git clone https://github.com/Redloft/redfetch && cd redfetch
 bash install.sh                 # creates a venv + installs curl_cffi, trafilatura
 bash install.sh --with-browser  # also installs cloakbrowser (deep tier, ~200MB)
 bash fetch-doctor.sh --offline  # verify the install
